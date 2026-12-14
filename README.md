@@ -15,6 +15,14 @@ AuraRead/
 └── database/             # MySQL schema.sql, migrations/, and sample public-domain seed.sql
 ```
 
+### Mobile App Highlights (`mobile-app/`)
+
+- **Discover (`Playlist | Covers | Genres | Authors`):** Purple-wave UI with animated audio visualizers, quick play, and 1-tap offline saving.
+- **Book Reels:** Full-screen vertical paging feed with Ken Burns cover motion, animated quote tickers, audio previews, and quick save/like controls.
+- **Offline Audiobook & E-Book Downloader:** Download catalog audiobooks + e-books with real-time progress rings or import public `.mp3`/`.wav` audiobooks and `.txt`/`.md` e-books via direct URL into an offline device vault.
+- **5-Band Equalizer & Audio FX:** Interactive SVG Bezier frequency curve (`Voice Boost`, `Studio`, `Deep Bass`, `Night`), Bass Boost & Virtualizer 3D rotary dials, and master volume controls.
+- **Voice / Mood Book Identify:** Concentric pulsing mic orb with instant mood/title/quote book matching.
+
 ---
 
 ## Seeded Demo Accounts & Catalog
@@ -78,7 +86,7 @@ cd AuraRead
 ### 2. Database Setup (`database/`)
 
 1. Start **MySQL** (e.g., open **XAMPP Control Panel** and click **Start** on **MySQL**, listening on `127.0.0.1:3306`).
-2. Import the schema and seed data (FastAPI also runs these idempotently on first startup, so manual import is optional if MySQL is running with default `root` and empty password):
+2. *(Optional)* FastAPI automatically creates the `auraread` database, tables, sample `.wav` audio files, and seed catalog on first startup. Only run manual SQL import if you want to pre-load it yourself (if `mysql` is not in your Windows `PATH`, replace `mysql` with `C:\xampp\mysql\bin\mysql.exe`):
    ```powershell
    mysql -u root -e "CREATE DATABASE IF NOT EXISTS auraread CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
    Get-Content .\database\schema.sql | mysql -u root auraread
@@ -146,10 +154,13 @@ Open **Terminal 3** in `AuraRead\mobile-app`:
 ```powershell
 cd mobile-app
 npm install
-npx expo start
+npx expo start --dev-client
 ```
 
-Keep this Metro Bundler terminal running while developing and running the debug app from Android Studio.
+Keep this Metro Bundler terminal running while developing and running the debug app from Android Studio. If your emulator or USB device cannot reach Metro automatically, run:
+```powershell
+adb reverse tcp:8081 tcp:8081
+```
 
 ---
 
@@ -193,6 +204,6 @@ Keep this Metro Bundler terminal running while developing and running the debug 
 - **`Unable to delete directory ...\.cmake\api\v1\reply` or `ninja: error: failed recompaction: Permission denied` during Gradle Sync:**
   `org.gradle.tooling.parallel=false` is configured in `mobile-app/android/gradle.properties` to prevent parallel sync threads from locking `.cxx` files on Windows. If a previous failed sync left locked `.cxx` folders, close any lingering `ninja`/`cmake` tasks, delete the affected module's `.cxx` folder inside `mobile-app\node_modules\<package>\android\.cxx`, and click **Sync Project with Gradle Files**.
 - **App opens to a blank/splash screen or "Unable to load script":**
-  Ensure `npx expo start` is running in `mobile-app/`. If using a physical device, run `adb reverse tcp:8081 tcp:8081`.
+  Ensure `npx expo start --dev-client` is running in `mobile-app/`, and run `adb reverse tcp:8081 tcp:8081` so the emulator or USB device can reach Metro on port `8081`.
 - **"Unreachable — verify FastAPI is running on port 8000":**
   Confirm `uvicorn` is running with `--host 0.0.0.0 --port 8000` (not `127.0.0.1` only), and allow port `8000` through Windows Defender Firewall if testing from a physical phone over Wi-Fi.
