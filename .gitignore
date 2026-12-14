@@ -1,0 +1,30 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / React / Expo
+node_modules/
+admin-web/dist/
+mobile-app/.expo/
+mobile-app/dist/
+mobile-app/web-build/
+mobile-app/android/build/
+mobile-app/android/.gradle/
+mobile-app/android/app/build/
+mobile-app/android/local.properties
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Uploaded/generated media & logs
+backend-api/storage/uploads/
+backend-api/storage/audio/*.wav
+*.log
+.env
+.DS_Store
+Thumbs.db
