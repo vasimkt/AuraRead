@@ -14,12 +14,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { BookDetail, BookmarkNoteItem, FontFamilyKey, ReaderTheme } from '@/constants/api';
+import { AURA_THEME } from '@/constants/theme';
 import { useAura } from '@/context/AuraContext';
 
 const THEME_PALETTES: Record<ReaderTheme, { bg: string; fg: string; muted: string; surface: string; border: string }> = {
-  light: { bg: '#faf9f6', fg: '#1c1917', muted: '#57534e', surface: '#f0eee9', border: '#d6d3cd' },
-  sepia: { bg: '#f4ecd8', fg: '#3b2f1e', muted: '#786246', surface: '#ebe0c4', border: '#d4c39e' },
-  dark: { bg: '#000000', fg: '#e5e7eb', muted: '#9ca3af', surface: '#0f1412', border: '#1f2925' },
+  light: { bg: '#FFFFFF', fg: '#1E1845', muted: '#6D6794', surface: '#F6F5FF', border: '#E5E0FA' },
+  sepia: { bg: '#F4ECD8', fg: '#3B2F1E', muted: '#786246', surface: '#EBE0C4', border: '#D4C39E' },
+  dark: { bg: '#130D2B', fg: '#F3F1FF', muted: '#A19BC4', surface: '#1E1642', border: '#33276B' },
 };
 
 export default function EbookReaderScreen() {
@@ -36,7 +37,7 @@ export default function EbookReaderScreen() {
 
   const [book, setBook] = useState<BookDetail | null>(() => offlineBooks[bookId]?.book || null);
   const [chapterIdx, setChapterIdx] = useState<number>(initialChParam ? Number(initialChParam) : 0);
-  const [theme, setTheme] = useState<ReaderTheme>(user?.theme_pref || 'dark');
+  const [theme, setTheme] = useState<ReaderTheme>(user?.theme_pref || 'light');
   const [fontSize, setFontSize] = useState<number>(user?.reader_font_size || 18);
   const [fontFamily, setFontFamily] = useState<FontFamilyKey>(user?.reader_font_family || 'serif');
   const [lineSpacing, setLineSpacing] = useState<number>(user?.reader_line_spacing || 1.65);
@@ -47,6 +48,10 @@ export default function EbookReaderScreen() {
   const [noteText, setNoteText] = useState<string>('');
 
   const loadBookAndBookmarks = useCallback(async () => {
+    if (bookId < 0 && offlineBooks[bookId]) {
+      setBook(offlineBooks[bookId].book);
+      return;
+    }
     try {
       const detail = await apiFetch<BookDetail>(`/api/v1/books/${bookId}`);
       setBook(detail);
@@ -64,7 +69,13 @@ export default function EbookReaderScreen() {
   }, [accessToken, apiFetch, bookId, initialChParam, offlineBooks]);
 
   useEffect(() => {
-    loadBookAndBookmarks();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadBookAndBookmarks();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadBookAndBookmarks]);
 
   const currentChapter = book?.chapters[chapterIdx];
@@ -94,7 +105,7 @@ export default function EbookReaderScreen() {
   };
 
   const handleBookmarkCurrent = async () => {
-    if (!accessToken || !book || !currentChapter) return;
+    if (!accessToken || !book || !currentChapter || book.id < 0) return;
     await apiFetch(`/api/v1/bookmarks/${book.id}`, {
       method: 'POST',
       body: JSON.stringify({
@@ -102,14 +113,17 @@ export default function EbookReaderScreen() {
         kind: 'bookmark',
         page_number: chapterIdx + 1,
         note_text: `Bookmarked ${currentChapter.title}`,
-        color_hex: '#10b981',
+        color_hex: AURA_THEME.purpleMid,
       }),
     });
     loadBookAndBookmarks();
   };
 
   const saveHighlight = async () => {
-    if (!accessToken || !book || !currentChapter || !noteModalPara) return;
+    if (!accessToken || !book || !currentChapter || !noteModalPara || book.id < 0) {
+      setNoteModalPara(null);
+      return;
+    }
     await apiFetch(`/api/v1/bookmarks/${book.id}`, {
       method: 'POST',
       body: JSON.stringify({
@@ -118,7 +132,7 @@ export default function EbookReaderScreen() {
         page_number: chapterIdx + 1,
         highlighted_text: noteModalPara,
         note_text: noteText.trim() || null,
-        color_hex: '#fbbf24',
+        color_hex: AURA_THEME.amber,
       }),
     });
     setNoteModalPara(null);
@@ -145,7 +159,6 @@ export default function EbookReaderScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: palette.bg }]}>
-      {/* Reader Header */}
       <View style={[styles.topBar, { backgroundColor: palette.surface, borderBottomColor: palette.border }]}>
         <Pressable
           onPress={() => {
@@ -163,9 +176,11 @@ export default function EbookReaderScreen() {
             {currentChapter?.title || ''}
           </Text>
         </View>
-        <Pressable onPress={switchToAudio} style={styles.iconBtn}>
-          <Ionicons name="headset" size={20} color="#10b981" />
-        </Pressable>
+        {book?.has_audiobook || currentChapter?.audio_url ? (
+          <Pressable onPress={switchToAudio} style={styles.iconBtn}>
+            <Ionicons name="headset" size={20} color={AURA_THEME.purpleMid} />
+          </Pressable>
+        ) : null}
         <Pressable onPress={handleBookmarkCurrent} style={styles.iconBtn}>
           <Ionicons name="bookmark-outline" size={20} color={palette.fg} />
         </Pressable>
@@ -174,7 +189,6 @@ export default function EbookReaderScreen() {
         </Pressable>
       </View>
 
-      {/* Customizable Typography & Theme Bar */}
       {controlsOpen ? (
         <View style={[styles.controlsSheet, { backgroundColor: palette.surface, borderBottomColor: palette.border }]}>
           <View style={styles.ctrlRow}>
@@ -183,8 +197,8 @@ export default function EbookReaderScreen() {
                 key={t}
                 onPress={() => setTheme(t)}
                 style={[styles.ctrlChip, theme === t && styles.ctrlChipActive]}>
-                <Text style={[styles.ctrlText, { color: theme === t ? '#032016' : palette.fg }]}>
-                  {t === 'dark' ? 'AMOLED Dark' : t.toUpperCase()}
+                <Text style={[styles.ctrlText, { color: theme === t ? AURA_THEME.white : palette.fg }]}>
+                  {t === 'dark' ? 'Night Purple' : t.toUpperCase()}
                 </Text>
               </Pressable>
             ))}
@@ -203,19 +217,25 @@ export default function EbookReaderScreen() {
                 key={f}
                 onPress={() => setFontFamily(f)}
                 style={[styles.ctrlChip, fontFamily === f && styles.ctrlChipActive]}>
-                <Text style={[styles.ctrlText, { color: fontFamily === f ? '#032016' : palette.fg }]}>{f}</Text>
+                <Text style={[styles.ctrlText, { color: fontFamily === f ? AURA_THEME.white : palette.fg }]}>
+                  {f}
+                </Text>
               </Pressable>
             ))}
           </View>
 
           <View style={styles.ctrlRow}>
-            <Text style={{ color: palette.muted, fontSize: 12 }}>Line Spacing {lineSpacing.toFixed(1)}</Text>
+            <Text style={{ color: palette.muted, fontSize: 12 }}>Spacing {lineSpacing.toFixed(1)}</Text>
             {[1.35, 1.65, 2.0].map((ls) => (
               <Pressable
                 key={ls}
                 onPress={() => setLineSpacing(ls)}
                 style={[styles.ctrlChip, Math.abs(lineSpacing - ls) < 0.1 && styles.ctrlChipActive]}>
-                <Text style={[styles.ctrlText, { color: Math.abs(lineSpacing - ls) < 0.1 ? '#032016' : palette.fg }]}>
+                <Text
+                  style={[
+                    styles.ctrlText,
+                    { color: Math.abs(lineSpacing - ls) < 0.1 ? AURA_THEME.white : palette.fg },
+                  ]}>
                   {ls}x
                 </Text>
               </Pressable>
@@ -226,7 +246,7 @@ export default function EbookReaderScreen() {
                 key={br}
                 onPress={() => setBrightness(br)}
                 style={[styles.ctrlChip, brightness === br && styles.ctrlChipActive]}>
-                <Text style={[styles.ctrlText, { color: brightness === br ? '#032016' : palette.fg }]}>
+                <Text style={[styles.ctrlText, { color: brightness === br ? AURA_THEME.white : palette.fg }]}>
                   {Math.round(br * 100)}%
                 </Text>
               </Pressable>
@@ -235,7 +255,6 @@ export default function EbookReaderScreen() {
         </View>
       ) : null}
 
-      {/* Chapter Text Body */}
       <ScrollView contentContainerStyle={styles.readerBody} style={{ opacity: brightness }}>
         <Text style={[styles.chapterHeading, { color: palette.fg, fontFamily: fontCssFamily }]}>
           {currentChapter?.title}
@@ -269,10 +288,9 @@ export default function EbookReaderScreen() {
         })}
       </ScrollView>
 
-      {/* Bottom Chapter Pager */}
       <View style={[styles.bottomBar, { backgroundColor: palette.surface, borderTopColor: palette.border }]}>
         <Pressable disabled={chapterIdx <= 0} onPress={() => changeChapter(chapterIdx - 1)}>
-          <Text style={{ color: chapterIdx <= 0 ? palette.muted : '#10b981', fontWeight: '800' }}>
+          <Text style={{ color: chapterIdx <= 0 ? palette.muted : AURA_THEME.purpleMid, fontWeight: '900' }}>
             ← Prev Chapter
           </Text>
         </Pressable>
@@ -284,15 +302,14 @@ export default function EbookReaderScreen() {
           onPress={() => changeChapter(chapterIdx + 1)}>
           <Text
             style={{
-              color: !book || chapterIdx >= book.chapters.length - 1 ? palette.muted : '#10b981',
-              fontWeight: '800',
+              color: !book || chapterIdx >= book.chapters.length - 1 ? palette.muted : AURA_THEME.purpleMid,
+              fontWeight: '900',
             }}>
             Next Chapter →
           </Text>
         </Pressable>
       </View>
 
-      {/* Highlight & Note Modal */}
       <Modal visible={Boolean(noteModalPara)} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
@@ -303,7 +320,7 @@ export default function EbookReaderScreen() {
             <TextInput
               style={styles.modalInput}
               placeholder="Optional personal note..."
-              placeholderTextColor="#6b7280"
+              placeholderTextColor={AURA_THEME.inkFaint}
               value={noteText}
               onChangeText={setNoteText}
             />
@@ -333,33 +350,33 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 15, fontWeight: '800' },
+  headerTitle: { fontSize: 15, fontWeight: '900' },
 
   controlsSheet: { padding: 12, gap: 10, borderBottomWidth: 1 },
   ctrlRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   ctrlChip: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 5,
-    borderRadius: 8,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(128,128,128,0.35)',
+    borderColor: 'rgba(106, 86, 232, 0.3)',
   },
-  ctrlChipActive: { backgroundColor: '#10b981', borderColor: '#10b981' },
-  ctrlText: { fontSize: 11, fontWeight: '700' },
+  ctrlChipActive: { backgroundColor: AURA_THEME.purpleMid, borderColor: AURA_THEME.purpleMid },
+  ctrlText: { fontSize: 11, fontWeight: '800' },
   stepBtn: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(128,128,128,0.35)',
+    borderColor: 'rgba(106, 86, 232, 0.3)',
   },
 
   readerBody: { paddingHorizontal: 22, paddingVertical: 20 },
   chapterHeading: { fontSize: 23, fontWeight: '900', marginBottom: 6 },
   highlightedPara: {
-    backgroundColor: 'rgba(251, 191, 36, 0.22)',
+    backgroundColor: 'rgba(245, 158, 11, 0.18)',
     borderLeftWidth: 3,
-    borderLeftColor: '#fbbf24',
+    borderLeftColor: AURA_THEME.amber,
     paddingLeft: 10,
     borderRadius: 6,
   },
@@ -373,21 +390,28 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
 
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
-  modalBox: { backgroundColor: '#0b1c16', borderRadius: 18, padding: 18, gap: 12, borderWidth: 1, borderColor: '#10b981' },
-  modalTitle: { color: '#ecfdf5', fontSize: 16, fontWeight: '800' },
-  modalQuote: { color: '#fde68a', fontSize: 12, fontStyle: 'italic' },
-  modalInput: {
-    backgroundColor: '#050d0a',
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(26, 17, 68, 0.72)', justifyContent: 'center', padding: 20 },
+  modalBox: {
+    backgroundColor: AURA_THEME.white,
+    borderRadius: 20,
+    padding: 18,
+    gap: 12,
     borderWidth: 1,
-    borderColor: '#1e4b3b',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    color: '#ffffff',
+    borderColor: AURA_THEME.purpleLight,
   },
-  saveNoteBtn: { flex: 1, backgroundColor: '#10b981', borderRadius: 10, paddingVertical: 11, alignItems: 'center' },
-  saveNoteText: { color: '#032016', fontWeight: '800' },
-  cancelNoteBtn: { backgroundColor: '#1f2937', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11 },
-  cancelNoteText: { color: '#d1d5db', fontWeight: '700' },
+  modalTitle: { color: AURA_THEME.ink, fontSize: 16, fontWeight: '900' },
+  modalQuote: { color: AURA_THEME.purpleMid, fontSize: 12, fontStyle: 'italic' },
+  modalInput: {
+    backgroundColor: AURA_THEME.lavenderBg,
+    borderWidth: 1,
+    borderColor: AURA_THEME.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: AURA_THEME.ink,
+  },
+  saveNoteBtn: { flex: 1, backgroundColor: AURA_THEME.purpleMid, borderRadius: 999, paddingVertical: 11, alignItems: 'center' },
+  saveNoteText: { color: AURA_THEME.white, fontWeight: '900' },
+  cancelNoteBtn: { backgroundColor: AURA_THEME.lavenderBg, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 },
+  cancelNoteText: { color: AURA_THEME.inkMuted, fontWeight: '800' },
 });

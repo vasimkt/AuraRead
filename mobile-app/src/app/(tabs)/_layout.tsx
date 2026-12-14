@@ -1,51 +1,76 @@
 import React from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { MiniPlayerBar } from '@/components/MiniPlayerBar';
+import { AURA_THEME } from '@/constants/theme';
 
 export default function TabsLayout() {
   return (
-    <View style={{ flex: 1, backgroundColor: '#050d0a' }}>
+    <View style={styles.root}>
       <View style={{ flex: 1 }}>
         <Tabs
           screenOptions={{
-            headerStyle: { backgroundColor: '#071510' },
-            headerTintColor: '#ecfdf5',
-            headerTitleStyle: { fontWeight: '800', fontSize: 18 },
-            tabBarStyle: {
-              backgroundColor: '#071510',
-              borderTopColor: '#153429',
-              height: 60,
-              paddingBottom: 6,
-              paddingTop: 6,
-            },
-            tabBarActiveTintColor: '#34d399',
-            tabBarInactiveTintColor: '#6b7280',
+            headerShown: false,
+            tabBarStyle: styles.tabBar,
+            tabBarActiveTintColor: AURA_THEME.purpleMid,
+            tabBarInactiveTintColor: AURA_THEME.inkFaint,
+            tabBarLabelStyle: styles.tabLabel,
           }}>
           <Tabs.Screen
             name="index"
             options={{
               title: 'Discover',
-              headerTitle: 'AuraRead • Discover',
-              tabBarIcon: ({ color, size }) => <Ionicons name="compass" size={size} color={String(color)} />,
+              tabBarIcon: ({ color, focused }) => (
+                <View style={[styles.iconPill, focused && styles.iconPillActive]}>
+                  <Ionicons name={focused ? 'compass' : 'compass-outline'} size={22} color={String(color)} />
+                </View>
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="reels"
+            options={{
+              title: 'Reels',
+              tabBarIcon: ({ color, focused }) => (
+                <View style={[styles.iconPill, focused && styles.iconPillActive]}>
+                  <Ionicons name={focused ? 'play-circle' : 'play-circle-outline'} size={22} color={String(color)} />
+                </View>
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="downloads"
+            options={{
+              title: 'Downloader',
+              tabBarIcon: ({ color, focused }) => (
+                <View style={[styles.iconPill, focused && styles.iconPillActive]}>
+                  <Ionicons name={focused ? 'cloud-download' : 'cloud-download-outline'} size={22} color={String(color)} />
+                </View>
+              ),
             }}
           />
           <Tabs.Screen
             name="library"
             options={{
-              title: 'My Library',
-              headerTitle: 'Library & Offline',
-              tabBarIcon: ({ color, size }) => <Ionicons name="library" size={size} color={String(color)} />,
+              title: 'Library',
+              tabBarIcon: ({ color, focused }) => (
+                <View style={[styles.iconPill, focused && styles.iconPillActive]}>
+                  <Ionicons name={focused ? 'library' : 'library-outline'} size={21} color={String(color)} />
+                </View>
+              ),
             }}
           />
           <Tabs.Screen
             name="profile"
             options={{
               title: 'Profile',
-              headerTitle: 'Reader Settings & Setup',
-              tabBarIcon: ({ color, size }) => <Ionicons name="person-circle" size={size} color={String(color)} />,
+              tabBarIcon: ({ color, focused }) => (
+                <View style={[styles.iconPill, focused && styles.iconPillActive]}>
+                  <Ionicons name={focused ? 'person' : 'person-outline'} size={21} color={String(color)} />
+                </View>
+              ),
             }}
           />
         </Tabs>
@@ -54,3 +79,34 @@ export default function TabsLayout() {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: AURA_THEME.lavenderBg,
+  },
+  tabBar: {
+    backgroundColor: AURA_THEME.white,
+    borderTopColor: AURA_THEME.border,
+    borderTopWidth: 1,
+    height: 64,
+    paddingBottom: 8,
+    paddingTop: 6,
+    elevation: 10,
+    shadowColor: AURA_THEME.shadow,
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+  },
+  tabLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  iconPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+  },
+  iconPillActive: {
+    backgroundColor: AURA_THEME.purpleTint,
+  },
+});

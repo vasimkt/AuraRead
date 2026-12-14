@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,20 +9,43 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
+import { AnimatedProgressRing, AudioWaveBars } from '@/components/AnimatedVisualizer';
 import { CoverArt } from '@/components/CoverArt';
+import { PurpleWaveHeader } from '@/components/PurpleWaveHeader';
 import {
   BannerItem,
+  BookDetail,
   BookSummary,
   CategoryItem,
   LibraryEntry,
 } from '@/constants/api';
+import { AURA_THEME, DISC_RING_COLORS, GENRE_GRADIENTS } from '@/constants/theme';
 import { useAura } from '@/context/AuraContext';
 
+type DiscoverTab = 'playlist' | 'covers' | 'genres' | 'authors';
+
 export default function DiscoverScreen() {
-  const { apiBase, accessToken, apiFetch } = useAura();
+  const {
+    apiBase,
+    accessToken,
+    apiFetch,
+    offlineBooks,
+    downloadTasks,
+    downloadBookOffline,
+    audioBook,
+    isPlaying,
+    togglePlayPause,
+    startAudioBook,
+    hasSeenWelcome,
+    isLoadingAuth,
+  } = useAura();
+
+  const [subTab, setSubTab] = useState<DiscoverTab>('playlist');
   const [query, setQuery] = useState('');
   const [selectedCat, setSelectedCat] = useState<number | null>(null);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
@@ -31,6 +54,12 @@ export default function DiscoverScreen() {
   const [continueList, setContinueList] = useState<LibraryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isLoadingAuth && !hasSeenWelcome) {
+      router.replace('/welcome');
+    }
+  }, [hasSeenWelcome, isLoadingAuth]);
 
   const loadData = useCallback(async () => {
     setError(null);
@@ -56,293 +85,659 @@ export default function DiscoverScreen() {
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to connect to AuraRead API');
+      // Fallback to offline books so Discover still works offline
+      const offList = Object.values(offlineBooks).map((p) => p.book);
+      if (offList.length > 0) setBooks(offList);
     } finally {
       setLoading(false);
     }
-  }, [accessToken, apiFetch, query, selectedCat]);
+  }, [accessToken, apiFetch, offlineBooks, query, selectedCat]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
-  const trendingBooks = books.filter((b) => b.is_trending);
+  const authorGroups = useMemo(() => {
+    const map = new Map<string, BookSummary[]>();
+    for (const b of books) {
+      const list = map.get(b.author) || [];
+      list.push(b);
+      map.set(b.author, list);
+    }
+    return Array.from(map.entries());
+  }, [books]);
+
+  const quickPlayBook = async (bookId: number) => {
+    if (audioBook?.id === bookId) {
+      togglePlayPause();
+      return;
+    }
+    try {
+      const detail = offlineBooks[bookId]?.book || (await apiFetch<BookDetail>(`/api/v1/books/${bookId}`));
+      await startAudioBook(detail, 0, detail.progress?.audio_position_seconds || 0);
+    } catch {
+      router.push({ pathname: '/book/[id]', params: { id: String(bookId) } });
+    }
+  };
+
+  const quickDownloadBook = async (bookId: number) => {
+    try {
+      const detail = offlineBooks[bookId]?.book || (await apiFetch<BookDetail>(`/api/v1/books/${bookId}`));
+      await downloadBookOffline(detail, 'both');
+    } catch {
+      router.push({ pathname: '/book/[id]', params: { id: String(bookId) } });
+    }
+  };
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={loadData} tintColor="#34d399" />}>
-      {/* Instant Search */}
-      <View style={styles.searchWrap}>
-        <Ionicons name="search" size={18} color="#6ee7b7" />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search title, author, narrator, tag..."
-          placeholderTextColor="#6b7280"
-          value={query}
-          onChangeText={setQuery}
-        />
-        {query ? (
-          <Pressable onPress={() => setQuery('')}>
-            <Ionicons name="close-circle" size={18} color="#9ca3af" />
-          </Pressable>
-        ) : null}
-      </View>
+    <View style={styles.screen}>
+      <PurpleWaveHeader
+        title="AuraRead"
+        subtitle="Audiobooks • E-Books • Offline"
+        secondRightIcon="mic"
+        onSecondRightPress={() => router.push('/identify')}
+        rightIcon="options"
+        onRightPress={() => router.push('/equalizer')}
+        activeSubTab={subTab}
+        onSelectSubTab={(k) => setSubTab(k as DiscoverTab)}
+        subTabs={[
+          { key: 'playlist', label: 'Playlist' },
+          { key: 'covers', label: 'Covers' },
+          { key: 'genres', label: 'Genres' },
+          { key: 'authors', label: 'Authors' },
+        ]}
+        compact
+      />
 
-      {error ? (
-        <View style={styles.errCard}>
-          <Text style={styles.errText}>{error}</Text>
-          <Pressable onPress={() => router.push('/(tabs)/profile')}>
-            <Text style={styles.errLink}>Configure API URL in Profile →</Text>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={loading} onRefresh={loadData} tintColor={AURA_THEME.purpleMid} />
+        }>
+        {/* Search + Voice Identify + Reels Shortcut */}
+        <View style={styles.searchRow}>
+          <View style={styles.searchWrap}>
+            <Ionicons name="search" size={18} color={AURA_THEME.purpleMid} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search books, authors, narrators..."
+              placeholderTextColor={AURA_THEME.inkFaint}
+              value={query}
+              onChangeText={setQuery}
+            />
+            {query ? (
+              <Pressable onPress={() => setQuery('')}>
+                <Ionicons name="close-circle" size={18} color={AURA_THEME.inkMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+          <Pressable onPress={() => router.push('/identify')} style={styles.micPill}>
+            <Ionicons name="mic" size={18} color={AURA_THEME.white} />
           </Pressable>
         </View>
-      ) : null}
 
-      {/* Featured Banners Carousel */}
-      {banners.length > 0 && !query ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.bannerRow}>
-          {banners.map((ban) => (
-            <Pressable
-              key={ban.id}
-              onPress={() => ban.book_id && router.push({ pathname: '/book/[id]', params: { id: String(ban.book_id) } })}
-              style={[styles.bannerCard, { borderColor: ban.accent_hex }]}>
-              <Text style={[styles.bannerBadge, { color: ban.accent_hex }]}>FEATURED COLLECTION</Text>
-              <Text style={styles.bannerTitle}>{ban.title}</Text>
-              <Text numberOfLines={2} style={styles.bannerSub}>
-                {ban.subtitle}
-              </Text>
+        {error ? (
+          <View style={styles.errCard}>
+            <Text style={styles.errText}>{error}</Text>
+            <Pressable onPress={() => router.push('/(tabs)/profile')}>
+              <Text style={styles.errLink}>Configure API Server in Profile →</Text>
             </Pressable>
-          ))}
-        </ScrollView>
-      ) : null}
+          </View>
+        ) : null}
 
-      {/* Continue Reading / Listening Horizontal Shelf */}
-      {continueList.length > 0 ? (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Continue Reading &amp; Listening</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
-            {continueList.map((item) => (
-              <Pressable
-                key={item.book_id}
-                onPress={() =>
-                  router.push({
-                    pathname: item.progress.last_mode === 'listen' ? '/player/[id]' : '/reader/[id]',
-                    params: { id: String(item.book_id) },
-                  })
-                }
-                style={styles.continueCard}>
-                <CoverArt url={item.cover_url} apiBase={apiBase} title={item.title} width={76} height={104} />
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text numberOfLines={1} style={styles.contTitle}>
-                    {item.title}
+        {/* Active Filter Pill */}
+        {selectedCat !== null ? (
+          <View style={styles.filterBanner}>
+            <Text style={styles.filterBannerText}>
+              Genre: {categories.find((c) => c.id === selectedCat)?.name || 'Filtered'}
+            </Text>
+            <Pressable onPress={() => setSelectedCat(null)}>
+              <Text style={styles.filterClear}>Clear Filter</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {subTab === 'genres' ? (
+          <View style={styles.genresGrid}>
+            <Pressable
+              onPress={() => {
+                setSelectedCat(null);
+                setSubTab('playlist');
+              }}
+              style={styles.genreCard}>
+              <Svg style={StyleSheet.absoluteFill} viewBox="0 0 320 110" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="allG" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <Stop offset="0%" stopColor={AURA_THEME.purpleDark} />
+                    <Stop offset="100%" stopColor={AURA_THEME.purpleLight} />
+                  </LinearGradient>
+                </Defs>
+                <Rect width="320" height="110" rx="18" fill="url(#allG)" />
+                <Path d="M0,75 Q90,25 180,68 T320,45 L320,110 L0,110 Z" fill="rgba(255,255,255,0.12)" />
+              </Svg>
+              <Text style={styles.genreTitle}>All Books &amp; Audio</Text>
+              <Text style={styles.genreSub}>Full AuraRead Library</Text>
+            </Pressable>
+
+            {categories.map((c, idx) => {
+              const [c1, c2] = GENRE_GRADIENTS[idx % GENRE_GRADIENTS.length];
+              return (
+                <Animated.View key={c.id} entering={FadeInDown.delay(idx * 60).springify()}>
+                  <Pressable
+                    onPress={() => {
+                      setSelectedCat(c.id);
+                      setSubTab('playlist');
+                    }}
+                    style={styles.genreCard}>
+                    <Svg style={StyleSheet.absoluteFill} viewBox="0 0 320 110" preserveAspectRatio="none">
+                      <Defs>
+                        <LinearGradient id={`g-${c.id}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                          <Stop offset="0%" stopColor={c1} />
+                          <Stop offset="100%" stopColor={c2} />
+                        </LinearGradient>
+                      </Defs>
+                      <Rect width="320" height="110" rx="18" fill={`url(#g-${c.id})`} />
+                      <Path
+                        d="M-10,80 Q80,30 165,72 T330,48 L330,110 L-10,110 Z"
+                        fill="rgba(255,255,255,0.12)"
+                      />
+                    </Svg>
+                    <Text style={styles.genreTitle}>{c.name}</Text>
+                    <Text style={styles.genreSub}>Tap to explore audiobooks &amp; e-books →</Text>
+                  </Pressable>
+                </Animated.View>
+              );
+            })}
+          </View>
+        ) : subTab === 'covers' ? (
+          <View style={styles.albumsGrid}>
+            {books.map((book, idx) => (
+              <Animated.View
+                key={book.id}
+                entering={FadeInDown.delay(idx * 55).springify()}
+                style={styles.albumCell}>
+                <Pressable
+                  onPress={() => router.push({ pathname: '/book/[id]', params: { id: String(book.id) } })}
+                  style={styles.albumTouch}>
+                  <CoverArt
+                    url={book.cover_url}
+                    apiBase={apiBase}
+                    title={book.title}
+                    width={136}
+                    height={136}
+                    variant="circle"
+                    ringColor={DISC_RING_COLORS[idx % DISC_RING_COLORS.length]}
+                    accentColor={book.category_color || AURA_THEME.purpleMid}
+                  />
+                  <Text numberOfLines={1} style={styles.albumTitle}>
+                    {book.title}
                   </Text>
-                  <Text numberOfLines={1} style={styles.contAuthor}>
-                    {item.author}
+                  <Text numberOfLines={1} style={styles.albumAuthor}>
+                    {book.author}
                   </Text>
-                  <View style={styles.modeTag}>
-                    <Ionicons
-                      name={item.progress.last_mode === 'listen' ? 'headset' : 'book'}
-                      size={12}
-                      color="#34d399"
-                    />
-                    <Text style={styles.modeTagText}>
-                      {item.progress.last_mode === 'listen'
-                        ? `Audio • ${item.progress.audio_position_seconds}s`
-                        : `${Math.round(item.progress.scroll_percentage)}% read`}
+                </Pressable>
+              </Animated.View>
+            ))}
+          </View>
+        ) : subTab === 'authors' ? (
+          <View style={styles.section}>
+            {authorGroups.map(([author, list], idx) => (
+              <Animated.View
+                key={author}
+                entering={FadeInDown.delay(idx * 60)}
+                style={styles.authorCard}>
+                <View style={styles.authorHdr}>
+                  <View style={styles.authorAvatar}>
+                    <Text style={styles.authorInitial}>{author.slice(0, 1).toUpperCase()}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.authorName}>{author}</Text>
+                    <Text style={styles.authorCount}>
+                      {list.length} {list.length === 1 ? 'title' : 'titles'} available
                     </Text>
                   </View>
                 </View>
-              </Pressable>
+                {list.map((b) => (
+                  <Pressable
+                    key={b.id}
+                    onPress={() => router.push({ pathname: '/book/[id]', params: { id: String(b.id) } })}
+                    style={styles.authorBookRow}>
+                    <CoverArt
+                      url={b.cover_url}
+                      apiBase={apiBase}
+                      title={b.title}
+                      width={44}
+                      height={44}
+                      variant="circle"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={styles.rowTitle}>
+                        {b.title}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.rowSub}>
+                        {b.narrator} • {b.chapter_count} ch
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={AURA_THEME.inkFaint} />
+                  </Pressable>
+                ))}
+              </Animated.View>
             ))}
-          </ScrollView>
-        </View>
-      ) : null}
-
-      {/* Category Filter Chips */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.catRow}>
-        <Pressable
-          onPress={() => setSelectedCat(null)}
-          style={[styles.catChip, selectedCat === null && styles.catChipActive]}>
-          <Text style={[styles.catText, selectedCat === null && styles.catTextActive]}>All Genres</Text>
-        </Pressable>
-        {categories.map((c) => (
-          <Pressable
-            key={c.id}
-            onPress={() => setSelectedCat(selectedCat === c.id ? null : c.id)}
-            style={[styles.catChip, selectedCat === c.id && styles.catChipActive]}>
-            <Text style={[styles.catText, selectedCat === c.id && styles.catTextActive]}>{c.name}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-
-      {/* Trending Audiobooks */}
-      {trendingBooks.length > 0 && !query ? (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Trending Audiobooks</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
-            {trendingBooks.map((book) => (
-              <Pressable
-                key={book.id}
-                onPress={() => router.push({ pathname: '/book/[id]', params: { id: String(book.id) } })}
-                style={styles.trendCard}>
-                <CoverArt
-                  url={book.cover_url}
-                  apiBase={apiBase}
-                  title={book.title}
-                  width={136}
-                  height={188}
-                  accentColor={book.category_color}
-                />
-                <Text numberOfLines={1} style={styles.trendTitle}>
-                  {book.title}
-                </Text>
-                <Text numberOfLines={1} style={styles.trendAuthor}>
-                  {book.narrator}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      ) : null}
-
-      {/* Catalog Feed */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>
-          {query ? `Search Results (${books.length})` : 'Browse Catalog'}
-        </Text>
-        {loading && books.length === 0 ? <ActivityIndicator color="#34d399" /> : null}
-        {books.map((book) => (
-          <Pressable
-            key={book.id}
-            onPress={() => router.push({ pathname: '/book/[id]', params: { id: String(book.id) } })}
-            style={styles.bookRow}>
-            <CoverArt
-              url={book.cover_url}
-              apiBase={apiBase}
-              title={book.title}
-              width={74}
-              height={102}
-              accentColor={book.category_color}
-            />
-            <View style={styles.bookMeta}>
-              <Text style={styles.catLabel}>{book.category_name}</Text>
-              <Text style={styles.bookTitle}>{book.title}</Text>
-              <Text style={styles.bookAuthor}>
-                {book.author} • Narrated by {book.narrator}
-              </Text>
-              <View style={styles.badgeRow}>
-                <Text style={styles.ratingText}>★ {book.average_rating || 'New'}</Text>
-                {book.has_ebook ? <Text style={styles.formatPill}>E-Book</Text> : null}
-                {book.has_audiobook ? <Text style={styles.formatPillAudio}>Audio ({book.chapter_count} ch)</Text> : null}
+          </View>
+        ) : (
+          <>
+            {/* Interactive Reels / Story Teaser Banner */}
+            <Pressable onPress={() => router.push('/(tabs)/reels')} style={styles.reelsPromo}>
+              <Svg style={StyleSheet.absoluteFill} viewBox="0 0 360 92" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="reelsPromoGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <Stop offset="0%" stopColor={AURA_THEME.purpleDark} />
+                    <Stop offset="100%" stopColor={AURA_THEME.purpleLight} />
+                  </LinearGradient>
+                </Defs>
+                <Rect width="360" height="92" rx="18" fill="url(#reelsPromoGrad)" />
+                <Path d="M210,0 Q260,65 360,25 L360,92 L180,92 Z" fill="rgba(255,255,255,0.1)" />
+              </Svg>
+              <View style={styles.reelsPromoIcon}>
+                <Ionicons name="videocam" size={22} color={AURA_THEME.purpleDark} />
               </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.reelsPromoTitle}>Aura Book Reels • Video Story Feed</Text>
+                <Text style={styles.reelsPromoSub}>
+                  Swipe animated book previews, live audio clips &amp; 1-tap offline downloads
+                </Text>
+              </View>
+              <AudioWaveBars active bars={4} color={AURA_THEME.lime} maxHeight={20} />
+            </Pressable>
+
+            {/* Featured Collections Carousel */}
+            {banners.length > 0 && !query ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.bannerRow}>
+                {banners.map((ban) => (
+                  <Pressable
+                    key={ban.id}
+                    onPress={() =>
+                      ban.book_id &&
+                      router.push({ pathname: '/book/[id]', params: { id: String(ban.book_id) } })
+                    }
+                    style={styles.bannerCard}>
+                    <Text style={styles.bannerBadge}>FEATURED COLLECTION</Text>
+                    <Text style={styles.bannerTitle}>{ban.title}</Text>
+                    <Text numberOfLines={2} style={styles.bannerSub}>
+                      {ban.subtitle}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            {/* Continue Shelf */}
+            {continueList.length > 0 ? (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Continue Reading &amp; Listening</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.hRow}>
+                  {continueList.map((item) => (
+                    <Pressable
+                      key={item.book_id}
+                      onPress={() =>
+                        router.push({
+                          pathname: item.progress.last_mode === 'listen' ? '/player/[id]' : '/reader/[id]',
+                          params: { id: String(item.book_id) },
+                        })
+                      }
+                      style={styles.continueCard}>
+                      <CoverArt
+                        url={item.cover_url}
+                        apiBase={apiBase}
+                        title={item.title}
+                        width={58}
+                        height={58}
+                        variant="circle"
+                        ringColor={AURA_THEME.lime}
+                      />
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text numberOfLines={1} style={styles.rowTitle}>
+                          {item.title}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.rowSub}>
+                          {item.author}
+                        </Text>
+                        <Text style={styles.modeTagText}>
+                          {item.progress.last_mode === 'listen'
+                            ? `Audio • ${item.progress.audio_position_seconds}s`
+                            : `${Math.round(item.progress.scroll_percentage)}% read`}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+
+            {/* Playlist-style Audiobook & E-Book Rows */}
+            <View style={styles.section}>
+              <View style={styles.sectionHdr}>
+                <Text style={styles.sectionTitle}>
+                  {query ? `Search Results (${books.length})` : 'Audiobooks & E-Books'}
+                </Text>
+                <Pressable onPress={() => router.push('/(tabs)/downloads')}>
+                  <Text style={styles.sectionLink}>Downloader →</Text>
+                </Pressable>
+              </View>
+
+              {loading && books.length === 0 ? (
+                <ActivityIndicator color={AURA_THEME.purpleMid} style={{ marginTop: 20 }} />
+              ) : null}
+
+              {books.map((book, idx) => {
+                const isActivePlaying = audioBook?.id === book.id && isPlaying;
+                const isSavedOffline = Boolean(offlineBooks[book.id]);
+                const task = downloadTasks[book.id];
+                const isDownloading = task?.status === 'downloading';
+
+                return (
+                  <Animated.View
+                    key={book.id}
+                    entering={FadeInDown.delay(idx * 45).springify()}
+                    style={[styles.playlistRow, isActivePlaying && styles.playlistRowActive]}>
+                    <Pressable
+                      onPress={() =>
+                        router.push({ pathname: '/book/[id]', params: { id: String(book.id) } })
+                      }
+                      style={styles.playlistMain}>
+                      <CoverArt
+                        url={book.cover_url}
+                        apiBase={apiBase}
+                        title={book.title}
+                        width={54}
+                        height={54}
+                        variant="circle"
+                        ringColor={isActivePlaying ? AURA_THEME.lime : AURA_THEME.purpleTint}
+                        accentColor={book.category_color || AURA_THEME.purpleMid}
+                      />
+                      <View style={styles.rowMeta}>
+                        <Text numberOfLines={1} style={styles.rowTitle}>
+                          {book.title}
+                        </Text>
+                        <View style={styles.rowMetaLine}>
+                          <Text numberOfLines={1} style={styles.rowSub}>
+                            {book.author}
+                          </Text>
+                          <View style={styles.limeDot} />
+                          <Text style={styles.rowDur}>{book.chapter_count} ch</Text>
+                          {book.has_ebook ? <Text style={styles.miniPill}>E-Book</Text> : null}
+                        </View>
+                      </View>
+                    </Pressable>
+
+                    {/* 1-Tap Offline Downloader Button */}
+                    <Pressable
+                      onPress={() => quickDownloadBook(book.id)}
+                      style={styles.dlBtn}
+                      hitSlop={6}>
+                      {isDownloading ? (
+                        <AnimatedProgressRing
+                          progress={task.progress}
+                          size={30}
+                          strokeWidth={3}
+                          color={AURA_THEME.purpleMid}
+                          trackColor={AURA_THEME.purpleTint}
+                        />
+                      ) : (
+                        <Ionicons
+                          name={isSavedOffline ? 'cloud-done' : 'cloud-download-outline'}
+                          size={19}
+                          color={isSavedOffline ? AURA_THEME.limeDark : AURA_THEME.purpleMid}
+                        />
+                      )}
+                    </Pressable>
+
+                    {/* Play / Pause Disc Action */}
+                    <Pressable
+                      onPress={() => quickPlayBook(book.id)}
+                      style={[styles.circlePlayBtn, isActivePlaying && styles.circlePlayBtnActive]}>
+                      <Ionicons
+                        name={isActivePlaying ? 'pause' : 'play'}
+                        size={16}
+                        color={AURA_THEME.white}
+                      />
+                    </Pressable>
+                  </Animated.View>
+                );
+              })}
             </View>
-          </Pressable>
-        ))}
-      </View>
-    </ScrollView>
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#050d0a' },
-  content: { padding: 14, gap: 16, paddingBottom: 30 },
+  screen: { flex: 1, backgroundColor: AURA_THEME.lavenderBg },
+  scroll: { flex: 1 },
+  content: { padding: 14, gap: 14, paddingBottom: 28 },
+
+  searchRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   searchWrap: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#0c1d17',
+    gap: 8,
+    backgroundColor: AURA_THEME.white,
     borderWidth: 1,
-    borderColor: '#1a4234',
-    borderRadius: 14,
-    paddingHorizontal: 13,
+    borderColor: AURA_THEME.border,
+    borderRadius: 999,
+    paddingHorizontal: 14,
     paddingVertical: 9,
+    elevation: 2,
+    shadowColor: AURA_THEME.shadow,
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
   },
-  searchInput: { flex: 1, color: '#ecfdf5', fontSize: 14 },
+  searchInput: { flex: 1, color: AURA_THEME.ink, fontSize: 13.5, fontWeight: '600' },
+  micPill: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: AURA_THEME.purpleMid,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 3,
+  },
 
-  errCard: { backgroundColor: '#3f1219', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#f43f5e' },
-  errText: { color: '#fecdd3', fontSize: 12 },
-  errLink: { color: '#34d399', fontSize: 12, fontWeight: '700', marginTop: 4 },
+  errCard: {
+    backgroundColor: '#FFF1F2',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: AURA_THEME.rose,
+  },
+  errText: { color: '#9F1239', fontSize: 12, fontWeight: '600' },
+  errLink: { color: AURA_THEME.purpleMid, fontSize: 12, fontWeight: '800', marginTop: 4 },
+
+  filterBanner: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: AURA_THEME.purpleTint,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  filterBannerText: { color: AURA_THEME.purpleDark, fontSize: 12.5, fontWeight: '800' },
+  filterClear: { color: AURA_THEME.coral, fontSize: 12, fontWeight: '800' },
+
+  reelsPromo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    padding: 14,
+    overflow: 'hidden',
+    elevation: 4,
+    shadowColor: AURA_THEME.purpleMid,
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+  },
+  reelsPromoIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: AURA_THEME.lime,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reelsPromoTitle: { color: AURA_THEME.white, fontSize: 14, fontWeight: '900' },
+  reelsPromoSub: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, marginTop: 2 },
 
   bannerRow: { gap: 12 },
   bannerCard: {
-    width: 280,
-    backgroundColor: '#0a1b15',
-    borderWidth: 1.5,
-    borderRadius: 16,
-    padding: 15,
-    gap: 5,
+    width: 260,
+    backgroundColor: AURA_THEME.white,
+    borderWidth: 1,
+    borderColor: AURA_THEME.border,
+    borderRadius: 18,
+    padding: 14,
+    gap: 4,
+    elevation: 2,
   },
-  bannerBadge: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  bannerTitle: { color: '#ffffff', fontSize: 16, fontWeight: '900' },
-  bannerSub: { color: '#9ca3af', fontSize: 12 },
+  bannerBadge: { color: AURA_THEME.coral, fontSize: 10, fontWeight: '900', letterSpacing: 0.9 },
+  bannerTitle: { color: AURA_THEME.ink, fontSize: 15.5, fontWeight: '900' },
+  bannerSub: { color: AURA_THEME.inkMuted, fontSize: 12 },
 
   section: { gap: 10 },
-  sectionTitle: { color: '#ecfdf5', fontSize: 17, fontWeight: '800' },
-  hRow: { gap: 12 },
+  sectionHdr: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sectionTitle: { color: AURA_THEME.ink, fontSize: 16.5, fontWeight: '900' },
+  sectionLink: { color: AURA_THEME.purpleMid, fontSize: 12.5, fontWeight: '800' },
+  hRow: { gap: 10 },
   continueCard: {
-    width: 245,
+    width: 225,
     flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#0c1f18',
-    borderWidth: 1,
-    borderColor: '#1c4435',
-    borderRadius: 14,
-    padding: 10,
     alignItems: 'center',
-  },
-  contTitle: { color: '#ecfdf5', fontSize: 14, fontWeight: '800' },
-  contAuthor: { color: '#9ca3af', fontSize: 12 },
-  modeTag: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
-  modeTagText: { color: '#34d399', fontSize: 11, fontWeight: '700' },
-
-  catRow: { gap: 8 },
-  catChip: {
-    backgroundColor: '#0c1d17',
+    gap: 10,
+    backgroundColor: AURA_THEME.white,
+    borderRadius: 16,
+    padding: 10,
     borderWidth: 1,
-    borderColor: '#1c4234',
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 999,
+    borderColor: AURA_THEME.border,
   },
-  catChipActive: { backgroundColor: '#10b981', borderColor: '#10b981' },
-  catText: { color: '#9ca3af', fontSize: 12, fontWeight: '700' },
-  catTextActive: { color: '#032016' },
+  modeTagText: { color: AURA_THEME.purpleMid, fontSize: 11, fontWeight: '800' },
 
-  trendCard: { width: 136, gap: 5 },
-  trendTitle: { color: '#ecfdf5', fontSize: 13, fontWeight: '800' },
-  trendAuthor: { color: '#9ca3af', fontSize: 11 },
-
-  bookRow: {
+  playlistRow: {
     flexDirection: 'row',
-    gap: 12,
-    backgroundColor: '#0a1a14',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: AURA_THEME.white,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderWidth: 1,
-    borderColor: '#183b2e',
-    borderRadius: 15,
-    padding: 11,
+    borderColor: AURA_THEME.border,
   },
-  bookMeta: { flex: 1, justifyContent: 'center', gap: 3 },
-  catLabel: { color: '#34d399', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
-  bookTitle: { color: '#ffffff', fontSize: 16, fontWeight: '800' },
-  bookAuthor: { color: '#9ca3af', fontSize: 12 },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4, alignItems: 'center' },
-  ratingText: { color: '#fbbf24', fontSize: 12, fontWeight: '800' },
-  formatPill: {
-    color: '#a7f3d0',
-    backgroundColor: '#064e3b',
-    fontSize: 10,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+  playlistRowActive: {
+    backgroundColor: AURA_THEME.purpleTint,
+    borderColor: AURA_THEME.purpleSoft,
+  },
+  playlistMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  rowMeta: { flex: 1, gap: 3 },
+  rowTitle: { color: AURA_THEME.ink, fontSize: 14.5, fontWeight: '800' },
+  rowMetaLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rowSub: { color: AURA_THEME.inkMuted, fontSize: 12, maxWidth: 125 },
+  limeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: AURA_THEME.limeDark },
+  rowDur: { color: AURA_THEME.inkMuted, fontSize: 11.5, fontWeight: '700' },
+  miniPill: {
+    color: AURA_THEME.purpleMid,
+    backgroundColor: AURA_THEME.purpleTint,
+    fontSize: 9.5,
+    fontWeight: '800',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     borderRadius: 6,
   },
-  formatPillAudio: {
-    color: '#bae6fd',
-    backgroundColor: '#0c4a6e',
-    fontSize: 10,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
+  dlBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: AURA_THEME.lavenderBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circlePlayBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: AURA_THEME.coral,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circlePlayBtnActive: {
+    backgroundColor: AURA_THEME.limeDark,
+  },
+
+  albumsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 18,
+    paddingTop: 6,
+  },
+  albumCell: { width: '48%', alignItems: 'center' },
+  albumTouch: { alignItems: 'center', gap: 7, width: '100%' },
+  albumTitle: { color: AURA_THEME.ink, fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  albumAuthor: { color: AURA_THEME.inkMuted, fontSize: 12, textAlign: 'center' },
+
+  genresGrid: { gap: 12, paddingTop: 4 },
+  genreCard: {
+    height: 102,
+    borderRadius: 18,
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+    overflow: 'hidden',
+    elevation: 4,
+  },
+  genreTitle: { color: AURA_THEME.white, fontSize: 22, fontWeight: '900' },
+  genreSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12, fontWeight: '600', marginTop: 3 },
+
+  authorCard: {
+    backgroundColor: AURA_THEME.white,
+    borderRadius: 18,
+    padding: 13,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: AURA_THEME.border,
+  },
+  authorHdr: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  authorAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: AURA_THEME.purpleMid,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authorInitial: { color: AURA_THEME.white, fontSize: 17, fontWeight: '900' },
+  authorName: { color: AURA_THEME.ink, fontSize: 15, fontWeight: '900' },
+  authorCount: { color: AURA_THEME.inkMuted, fontSize: 12 },
+  authorBookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: AURA_THEME.lavenderBg,
   },
 });

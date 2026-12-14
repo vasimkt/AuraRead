@@ -1,12 +1,27 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 
 import { FALLBACK_LAN_URL, FontFamilyKey, ReaderTheme } from '@/constants/api';
+import { AURA_THEME } from '@/constants/theme';
 import { useAura } from '@/context/AuraContext';
 
 export default function ProfileScreen() {
-  const { apiBase, setApiBase, user, setSession, updateUserProfile, signOut } = useAura();
+  const insets = useSafeAreaInsets();
+  const {
+    apiBase,
+    setApiBase,
+    user,
+    setSession,
+    updateUserProfile,
+    signOut,
+    offlineBooks,
+    likedBookIds,
+    eqSettings,
+  } = useAura();
   const [draftUrl, setDraftUrl] = useState(apiBase);
   const [healthStatus, setHealthStatus] = useState<string | null>(null);
 
@@ -40,34 +55,96 @@ export default function ProfileScreen() {
   const themes: ReaderTheme[] = ['light', 'sepia', 'dark'];
   const fonts: FontFamilyKey[] = ['serif', 'sans', 'mono'];
 
+  const menuRows = [
+    {
+      label: 'Offline Downloader Hub',
+      badge: `${Object.keys(offlineBooks).length} saved`,
+      icon: 'cloud-download' as const,
+      onPress: () => router.push('/(tabs)/downloads'),
+      dot: true,
+    },
+    {
+      label: 'Book Reels (Video Stories)',
+      badge: `${likedBookIds.length} liked`,
+      icon: 'play-circle' as const,
+      onPress: () => router.push('/(tabs)/reels'),
+    },
+    {
+      label: 'Equalizer & Audio FX',
+      badge: eqSettings.preset,
+      icon: 'options' as const,
+      onPress: () => router.push('/equalizer'),
+    },
+    {
+      label: 'Voice Book Finder',
+      badge: 'Identify',
+      icon: 'mic' as const,
+      onPress: () => router.push('/identify'),
+    },
+    {
+      label: 'Welcome Showcase',
+      badge: 'Preview',
+      icon: 'sparkles' as const,
+      onPress: () => router.push('/welcome'),
+    },
+  ];
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      {/* Account Card */}
-      <View style={styles.card}>
-        <Text style={styles.cardLabel}>ACCOUNT &amp; WHISPERSYNC</Text>
+      {/* Signature Diagonal Split Purple Profile Card */}
+      <View style={[styles.heroCard, { paddingTop: Math.max(insets.top, 16) + 10 }]}>
+        <Svg style={StyleSheet.absoluteFill} viewBox="0 0 400 240" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id="profGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <Stop offset="0%" stopColor={AURA_THEME.purpleLight} />
+              <Stop offset="55%" stopColor={AURA_THEME.purpleMid} />
+              <Stop offset="100%" stopColor={AURA_THEME.purpleDark} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="400" height="240" fill="url(#profGrad)" />
+          <Path d="M0,175 Q110,120 225,165 T400,130 L400,240 L0,240 Z" fill="rgba(255,255,255,0.08)" />
+        </Svg>
+
+        <View style={styles.avatarRing}>
+          <Ionicons name="person" size={38} color={AURA_THEME.purpleMid} />
+        </View>
+        <Text style={styles.userName}>{user ? user.full_name : 'AuraRead Guest'}</Text>
+        <Text style={styles.userSub}>
+          {user ? `${user.email} • ${user.role}` : 'I love audiobooks & offline reading'}
+        </Text>
+
         {user ? (
-          <>
-            <Text style={styles.userName}>{user.full_name}</Text>
-            <Text style={styles.userSub}>
-              {user.email} • {user.role}
-            </Text>
-            <Pressable style={styles.secBtn} onPress={signOut}>
-              <Text style={styles.secBtnText}>Sign Out</Text>
-            </Pressable>
-          </>
+          <Pressable style={styles.heroOutlineBtn} onPress={signOut}>
+            <Text style={styles.heroOutlineText}>Sign Out</Text>
+          </Pressable>
         ) : (
-          <View style={{ gap: 10 }}>
-            <Text style={styles.userSub}>Sign in to sync reading pages, highlights &amp; audio timestamps.</Text>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable style={[styles.primaryBtn, { flex: 1 }]} onPress={() => router.push('/auth')}>
-                <Text style={styles.primaryBtnText}>Sign In / Register</Text>
-              </Pressable>
-              <Pressable style={styles.secBtn} onPress={quickDemoLogin}>
-                <Text style={styles.secBtnText}>Demo User</Text>
-              </Pressable>
-            </View>
+          <View style={styles.authBtnsRow}>
+            <Pressable style={styles.heroWhiteBtn} onPress={() => router.push('/auth')}>
+              <Text style={styles.heroWhiteText}>Sign In / Register</Text>
+            </Pressable>
+            <Pressable style={styles.heroOutlineBtn} onPress={quickDemoLogin}>
+              <Text style={styles.heroOutlineText}>Demo User</Text>
+            </Pressable>
           </View>
         )}
+      </View>
+
+      {/* Menu List matching reference drawer */}
+      <View style={styles.menuCard}>
+        {menuRows.map((row, idx) => (
+          <Pressable
+            key={row.label}
+            onPress={row.onPress}
+            style={[styles.menuRow, idx < menuRows.length - 1 && styles.menuBorder]}>
+            <View style={styles.menuIconWrap}>
+              <Ionicons name={row.icon} size={18} color={AURA_THEME.purpleMid} />
+            </View>
+            <Text style={styles.menuLabel}>{row.label}</Text>
+            {row.dot ? <View style={styles.limeDot} /> : null}
+            <Text style={styles.menuBadge}>{row.badge}</Text>
+            <Ionicons name="chevron-forward" size={17} color={AURA_THEME.inkFaint} />
+          </Pressable>
+        ))}
       </View>
 
       {/* Reader Preferences */}
@@ -100,7 +177,7 @@ export default function ProfileScreen() {
         </View>
       </View>
 
-      {/* Server Config */}
+      {/* Backend API Server Config */}
       <View style={styles.card}>
         <Text style={styles.cardLabel}>BACKEND API CONNECTION</Text>
         <TextInput
@@ -131,52 +208,126 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#050d0a' },
-  content: { padding: 14, gap: 14, paddingBottom: 32 },
-  card: {
-    backgroundColor: '#0b1c16',
+  screen: { flex: 1, backgroundColor: AURA_THEME.lavenderBg },
+  content: { paddingBottom: 30, gap: 14 },
+
+  heroCard: {
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    gap: 8,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: 'hidden',
+  },
+  avatarRing: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    backgroundColor: AURA_THEME.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 3,
+    borderColor: AURA_THEME.lime,
+  },
+  userName: { color: AURA_THEME.white, fontSize: 20, fontWeight: '900', marginTop: 4 },
+  userSub: { color: 'rgba(255,255,255,0.8)', fontSize: 12.5, fontWeight: '600' },
+  authBtnsRow: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  heroWhiteBtn: {
+    backgroundColor: AURA_THEME.white,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  heroWhiteText: { color: AURA_THEME.purpleMid, fontWeight: '900', fontSize: 12.5 },
+  heroOutlineBtn: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
     borderWidth: 1,
-    borderColor: '#193f31',
-    borderRadius: 16,
+    borderColor: 'rgba(255,255,255,0.45)',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  heroOutlineText: { color: AURA_THEME.white, fontWeight: '800', fontSize: 12.5 },
+
+  menuCard: {
+    marginHorizontal: 14,
+    backgroundColor: AURA_THEME.white,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: AURA_THEME.border,
+    overflow: 'hidden',
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 10,
+  },
+  menuBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: AURA_THEME.lavenderBg,
+  },
+  menuIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: AURA_THEME.purpleTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuLabel: { flex: 1, color: AURA_THEME.ink, fontSize: 14, fontWeight: '800' },
+  limeDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: AURA_THEME.limeDark },
+  menuBadge: { color: AURA_THEME.inkMuted, fontSize: 12, fontWeight: '700' },
+
+  card: {
+    marginHorizontal: 14,
+    backgroundColor: AURA_THEME.white,
+    borderWidth: 1,
+    borderColor: AURA_THEME.border,
+    borderRadius: 18,
     padding: 15,
     gap: 10,
   },
-  cardLabel: { color: '#34d399', fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
-  userName: { color: '#ffffff', fontSize: 18, fontWeight: '800' },
-  userSub: { color: '#9ca3af', fontSize: 13 },
+  cardLabel: { color: AURA_THEME.purpleMid, fontSize: 11, fontWeight: '900', letterSpacing: 0.7 },
   row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   chip: {
-    backgroundColor: '#07130f',
+    backgroundColor: AURA_THEME.lavenderBg,
     borderWidth: 1,
-    borderColor: '#1d4a3a',
+    borderColor: AURA_THEME.border,
     paddingHorizontal: 13,
     paddingVertical: 7,
-    borderRadius: 10,
+    borderRadius: 999,
   },
-  chipActive: { backgroundColor: '#10b981', borderColor: '#10b981' },
-  chipText: { color: '#9ca3af', fontSize: 12, fontWeight: '700' },
-  chipTextActive: { color: '#032016' },
+  chipActive: { backgroundColor: AURA_THEME.purpleMid, borderColor: AURA_THEME.purpleMid },
+  chipText: { color: AURA_THEME.inkMuted, fontSize: 12, fontWeight: '700' },
+  chipTextActive: { color: AURA_THEME.white },
   input: {
-    backgroundColor: '#050d0a',
+    backgroundColor: AURA_THEME.lavenderBg,
     borderWidth: 1,
-    borderColor: '#1e4b3b',
-    borderRadius: 10,
+    borderColor: AURA_THEME.border,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    color: '#ffffff',
+    color: AURA_THEME.ink,
     fontSize: 13,
+    fontWeight: '600',
   },
-  primaryBtn: { backgroundColor: '#10b981', borderRadius: 10, paddingVertical: 11, alignItems: 'center', paddingHorizontal: 14 },
-  primaryBtnText: { color: '#032016', fontWeight: '800', fontSize: 13 },
-  secBtn: {
-    backgroundColor: '#102820',
-    borderWidth: 1,
-    borderColor: '#225343',
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+  primaryBtn: {
+    backgroundColor: AURA_THEME.purpleMid,
+    borderRadius: 999,
+    paddingVertical: 12,
     alignItems: 'center',
   },
-  secBtnText: { color: '#d1fae5', fontSize: 12, fontWeight: '700' },
-  statusText: { color: '#6ee7b7', fontSize: 12, fontWeight: '600' },
+  primaryBtnText: { color: AURA_THEME.white, fontWeight: '900', fontSize: 13 },
+  secBtn: {
+    backgroundColor: AURA_THEME.purpleTint,
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  secBtnText: { color: AURA_THEME.purpleDark, fontSize: 12, fontWeight: '800' },
+  statusText: { color: AURA_THEME.limeDark, fontSize: 12, fontWeight: '700' },
 });
