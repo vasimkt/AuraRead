@@ -38,6 +38,5 @@ yarn-error.*
 
 example
 
-# generated native folders
+# generated native iOS folder (Android Studio folder is tracked cleanly)
 /ios
-/android
