@@ -1,4 +1,6 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
+import groovy.json.JsonSlurper
+import org.gradle.internal.os.OperatingSystem
 
 buildscript {
   repositories {
@@ -18,6 +20,66 @@ allprojects {
     google()
     mavenCentral()
     maven { url 'https://www.jitpack.io' }
+  }
+}
+
+// Prevent Windows 260-char MAX_PATH and space-in-user-path failures in CMake/Ninja/Clang.
+if (OperatingSystem.current().isWindows()) {
+  subprojects { subproject ->
+    ["com.android.application", "com.android.library"].each { pluginId ->
+      subproject.plugins.withId(pluginId) {
+        subproject.androidComponents.finalizeDsl { extension ->
+          if (subproject.path == ":app") {
+            extension.externalNativeBuild.cmake.buildStagingDirectory = new File(System.getProperty("java.io.tmpdir"), "acxx")
+          }
+          if (extension.externalNativeBuild.cmake.path != null || subproject.path == ":app") {
+            extension.defaultConfig.externalNativeBuild.cmake.arguments(
+              "-DCMAKE_OBJECT_PATH_MAX=252",
+              "-DCMAKE_SHARED_LINKER_FLAGS=--driver-mode=g++"
+            )
+          }
+        }
+      }
+    }
+
+    subproject.afterEvaluate {
+      def cxxDir = subproject.file(".cxx")
+      subproject.tasks.matching { it.name == "generateStubPCH" }.configureEach { task ->
+        task.actions.clear()
+        task.doLast {
+          if (!cxxDir.exists()) return
+          cxxDir.eachFileRecurse { file ->
+            if (file.name != "compile_commands.json") return
+            new JsonSlurper().parseText(file.text).each { entry ->
+              def entryFile = entry.file as String
+              if (!entryFile?.endsWith("cmake_pch.hxx.cxx")) return
+              def pchFile = new File(entryFile.substring(0, entryFile.length() - ".cxx".length()) + ".pch")
+              if (!pchFile.exists() || pchFile.length() == 0L) {
+                pchFile.parentFile.mkdirs()
+                def cmd = entry.command as String
+                def compilerM = (cmd =~ /^(?:"([^"]+)"|(\S+))/)
+                def targetM = (cmd =~ /--target=\S+/)
+                def sysrootM = (cmd =~ /--sysroot=(?:"([^"]+)"|(\S+))/)
+                def compiler = compilerM[0][1] ?: compilerM[0][2]
+                def target = targetM[0]
+                def sysroot = "--sysroot=" + (sysrootM[0][1] ?: sysrootM[0][2])
+                def stubHeader = new File(pchFile.parentFile, "stub_pch.hxx")
+                stubHeader.text = ""
+                def process = new ProcessBuilder(
+                  compiler, "--driver-mode=g++", target, sysroot,
+                  "-x", "c++-header", "-o", pchFile.absolutePath, stubHeader.absolutePath
+                ).directory(new File(entry.directory as String)).redirectErrorStream(true).start()
+                process.outputStream.close()
+                if (process.waitFor() != 0) {
+                  throw new GradleException("Stub PCH generation failed: ${process.inputStream.text}")
+                }
+              }
+              pchFile.setLastModified(new File(entryFile).lastModified() - 1)
+            }
+          }
+        }
+      }
+    }
   }
 }
 

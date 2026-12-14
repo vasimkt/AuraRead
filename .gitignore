@@ -26,5 +26,6 @@ backend-api/storage/uploads/
 backend-api/storage/audio/*.wav
 *.log
 .env
+.idea/
 .DS_Store
 Thumbs.db
